@@ -1,0 +1,74 @@
+{
+  "policy_version": "2026.12.01",
+  "code_version": "cloud-sku-index-0.1.0",
+  "default_namespace": "prod-compute-cn",
+  "window_seconds": 300,
+  "normalization": {
+    "eps": 1e-12,
+    "feature_fields": [
+      "vcpu",
+      "memory_gib",
+      "nvme_gb",
+      "net_gbps",
+      "price_per_hr"
+    ]
+  },
+  "bucket_edges": {
+    "vcpu": [4, 16, 64, 128],
+    "memory_gib": [16, 64, 256, 512],
+    "nvme_gb": [0, 500, 2000, 8000],
+    "net_gbps": [5, 25, 100, 200]
+  },
+  "tombstone_rules": [
+    {
+      "rule_id": "R-AZ-OUTAGE",
+      "name": "az_outage_lock",
+      "priority": 100,
+      "action": "TOMBSTONE",
+      "condition": "az_health == 'OUTAGE'"
+    },
+    {
+      "rule_id": "R-RESERVED-PROTECT",
+      "name": "reserved_pool_protect",
+      "priority": 80,
+      "action": "PROTECT",
+      "condition": "reserved_pool == True and stock_units > 0"
+    },
+    {
+      "rule_id": "R-STOCK-ZERO",
+      "name": "stock_zero_withdraw",
+      "priority": 60,
+      "action": "TOMBSTONE",
+      "condition": "stock_units <= 0"
+    },
+    {
+      "rule_id": "R-MAINT-DRAIN",
+      "name": "maintenance_drain",
+      "priority": 50,
+      "action": "TOMBSTONE",
+      "condition": "drain_flag == True"
+    },
+    {
+      "rule_id": "R-QUOTA-SOFT",
+      "name": "quota_soft_hold",
+      "priority": 20,
+      "action": "SOFT_THROTTLE",
+      "condition": "stock_units <= 3"
+    }
+  ],
+  "rollback_guard": {
+    "max_soldout_ratio": 0.45,
+    "min_active_skus": 2,
+    "max_quarantine_ratio": 0.40,
+    "retain_generations": 2
+  },
+  "ranking": {
+    "rrf_k": 60,
+    "lexical_weight": 1.0,
+    "spec_weight": 1.0,
+    "bm25_k1": 1.2,
+    "bm25_b": 0.75,
+    "ips_gamma": 0.7,
+    "ips_propensity_floor": 0.15
+  }
+}

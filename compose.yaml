@@ -1,0 +1,20 @@
+services:
+  cloud-sku-index:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cloud-sku-index-4906
+    ports:
+      - "${HOST_PORT:-18206}:8000"
+    environment:
+      PYTHONPATH: /app/src
+      CLOUD_SKU_DB_PATH: /app/data/cloud_sku_index.db
+      CLOUD_SKU_POLICY_PATH: /app/configs/sku_shard_policy.json
+      CLOUD_SKU_HOST: 0.0.0.0
+      CLOUD_SKU_PORT: "8000"
+    volumes:
+      - sku_index_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  sku_index_data:

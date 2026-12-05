@@ -1,0 +1,70 @@
+{
+  "namespace": "prod-compute-cn",
+  "queries": [
+    {
+      "query_id": "q-gpu-train",
+      "text": "gpu h100 rdma training",
+      "az_filter": "cn-east-1a",
+      "family_filter": null,
+      "target_specs": {
+        "vcpu": 64,
+        "memory_gib": 512,
+        "nvme_gb": 3840,
+        "net_gbps": 200.0,
+        "price_per_hr": 13.0
+      },
+      "top_k": 5,
+      "relevant_keys": [
+        "cn-east-1a::ecs.gn8v.8xlarge",
+        "cn-east-1a::ecs.gn8v.16xlarge"
+      ]
+    },
+    {
+      "query_id": "q-soldout-zone-check",
+      "text": "gpu h100 inference",
+      "az_filter": "cn-east-1b",
+      "family_filter": "gpu-gn8v",
+      "target_specs": {
+        "vcpu": 64,
+        "memory_gib": 512,
+        "nvme_gb": 3840,
+        "net_gbps": 200.0,
+        "price_per_hr": 12.6
+      },
+      "top_k": 5,
+      "relevant_keys": []
+    },
+    {
+      "query_id": "q-storage-nvme",
+      "text": "local-nvme olap arm-graviton",
+      "az_filter": null,
+      "family_filter": null,
+      "target_specs": {
+        "vcpu": 16,
+        "memory_gib": 128,
+        "nvme_gb": 7680,
+        "net_gbps": 40.0,
+        "price_per_hr": 1.4
+      },
+      "top_k": 4,
+      "relevant_keys": [
+        "cn-north-2a::ecs.i4g.4xlarge"
+      ]
+    },
+    {
+      "query_id": "q-empty-nonexistent",
+      "text": "quantum fpga photonic-z9",
+      "az_filter": "cn-mars-9z",
+      "family_filter": null,
+      "target_specs": {
+        "vcpu": 512,
+        "memory_gib": 4096,
+        "nvme_gb": 32768,
+        "net_gbps": 1600.0,
+        "price_per_hr": 99.0
+      },
+      "top_k": 5,
+      "relevant_keys": []
+    }
+  ]
+}
