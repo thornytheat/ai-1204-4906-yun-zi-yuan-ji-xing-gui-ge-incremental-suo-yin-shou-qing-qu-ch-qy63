@@ -142,11 +142,16 @@ def fuse_channels_rrf(
     exposure_positions: Mapping[str, int] | None = None,
     ips_gamma: float = 0.7,
     ips_propensity_floor: float = 0.15,
+    applied_weights: Mapping[str, float] | None = None,
 ) -> list[tuple[str, ChannelScoreBreakdown]]:
     """Fuse heterogeneous lexical and spec channels via scale-invariant RRF + IPS.
 
     Converting each channel into 1-based ordinal ranks eliminates scale dominance: scaling
     either channel by an arbitrary positive constant does not alter ranks or RRF scores.
+
+    When ``applied_weights`` is supplied (the adjudicated historical-evidence path from
+    ``exposure_evidence``), those per-SKU multipliers replace the legacy position-derived
+    IPS weights; keys absent from the mapping default to neutral ``1.0``.
     """
     lex_ordered = sorted(lexical_scores.items(), key=lambda item: (-item[1], item[0]))
     spec_ordered = sorted(spec_scores.items(), key=lambda item: (-item[1], item[0]))
@@ -166,11 +171,14 @@ def fuse_channels_rrf(
         if s_rank is not None:
             rrf += spec_weight / (rrf_k + s_rank)
 
-        ips_w = compute_ips_weight(
-            positions.get(sku_key),
-            ips_gamma=ips_gamma,
-            propensity_floor=ips_propensity_floor,
-        )
+        if applied_weights is not None:
+            ips_w = float(applied_weights.get(sku_key, 1.0))
+        else:
+            ips_w = compute_ips_weight(
+                positions.get(sku_key),
+                ips_gamma=ips_gamma,
+                propensity_floor=ips_propensity_floor,
+            )
         debiased = rrf * ips_w
         breakdown = ChannelScoreBreakdown(
             lexical_raw=float(lexical_scores.get(sku_key, 0.0)),
@@ -183,14 +191,23 @@ def fuse_channels_rrf(
         )
         fused.append((sku_key, breakdown))
 
-    use_ips = bool(positions)
-    fused.sort(
-        key=lambda item: (
-            -(item[1].debiased_utility if use_ips else item[1].rrf_score),
-            -item[1].rrf_score,
-            item[0],
+    if applied_weights is not None:
+        fused.sort(
+            key=lambda item: (
+                -item[1].debiased_utility,
+                -item[1].rrf_score,
+                item[0],
+            )
         )
-    )
+    else:
+        use_ips = bool(positions)
+        fused.sort(
+            key=lambda item: (
+                -(item[1].debiased_utility if use_ips else item[1].rrf_score),
+                -item[1].rrf_score,
+                item[0],
+            )
+        )
     return fused
 
 
@@ -199,8 +216,16 @@ def execute_facet_rrf_search(
     tombstoned_keys: frozenset[str],
     request: FacetSearchRequest,
     ranking_policy: Mapping[str, float | int],
+    applied_weights: Mapping[str, float] | None = None,
+    exposure_positions: Mapping[str, int] | None = None,
 ) -> FacetSearchResponse:
-    """Execute active-shard RRF search strictly excluding tombstones with empty-hit guard."""
+    """Execute active-shard RRF search strictly excluding tombstones with empty-hit guard.
+
+    ``applied_weights`` carries the adjudicated historical-evidence multipliers;
+    ``exposure_positions`` overrides the request's legacy position map (the service
+    passes an empty map when the evidence-ledger path owns weighting).
+    """
+    effective_positions = request.exposure_positions if exposure_positions is None else exposure_positions
     filtered_before_tombstone = [
         sku_key for sku_key, doc in sorted(shard.documents.items())
         if _matches_hard_filters(doc, request)
@@ -267,9 +292,10 @@ def execute_facet_rrf_search(
         rrf_k=int(ranking_policy.get("rrf_k", 60)),
         lexical_weight=float(ranking_policy.get("lexical_weight", 1.0)),
         spec_weight=float(ranking_policy.get("spec_weight", 1.0)),
-        exposure_positions=request.exposure_positions,
+        exposure_positions=effective_positions,
         ips_gamma=float(ranking_policy.get("ips_gamma", 0.7)),
         ips_propensity_floor=float(ranking_policy.get("ips_propensity_floor", 0.15)),
+        applied_weights=applied_weights,
     )
 
     limit = max(1, int(request.top_k))

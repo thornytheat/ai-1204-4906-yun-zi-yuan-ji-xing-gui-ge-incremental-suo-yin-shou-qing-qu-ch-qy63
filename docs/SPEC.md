@@ -55,6 +55,34 @@
 
 缓存有效键按 `sha256(canonical_json({code_version, upstream_config, generation, tombstone_digest}))` 计算。任意上游超参、分桶边界、世代或墓碑集合变化均导致指纹漂移，命中即自动驱逐旧项并返回 `CACHE_STALE_INVALIDATED`。
 
+### 3.5 历史曝光证据权重口径、会话去重、世代隔离与排序回执（M6）
+
+当检索请求携带历史曝光证据（`FacetSearchRequest.exposure_evidence`，记录可为 `ExposureObservation` 或等价 JSON 映射；HTTP/CLI 亦接受 `exposure_events`/`exposure_records`/`exposures`/`evidence` 等别名），或服务证据台账（`InMemoryExposureEvidenceRegistry` / `SqliteExposureEvidenceRegistry`，HTTP 入口 `POST /api/v1/query/exposure-evidence`）中存在同命名空间、同查询域的记录时，M6 按以下**确定性裁定口径**计算证据权重，并在 `FacetSearchResponse.ranking_receipt`（JSON 别名 `receipt`）中交出可核验回执。
+
+**口径裁定（同时否定两种朴素做法）：**
+
+1. **否定“按出现次数累计加权”**：热门词下首位机型在每次查询中都被曝光，累计次数反映的是历史位置优势与曝光机会，不是质量；若以次数直接加分/乘权会形成“位置优势 → 更多曝光 → 更高权重”的正反馈。因此原始出现次数**永不进入得分或权重**；去重后的会话单元数 `n_u` 仅用于可靠性收缩系数与样本充分性闸门。
+2. **否定“只按曝光位置折算且不做样本收缩”**：单条或少数位置观测噪声极大（如一次落在第 12 位即产生接近上限的 IPS 乘数），会放大小样本噪声。位置信号先在**会话去重单元**上取中位数，再做经验贝叶斯式向中性权重 `1.0` 的收缩，并受全局样本闸门约束。
+
+**裁定流水线（纯函数、可复算）：**
+
+- 查询域匹配：记录无 `query_ref` 视为查询无关；否则按 `query_fingerprint(text) = "qfp:" + sha256(canonical(tokenize_query_text(text)))` 匹配（兼容原始文本与 `qfp:`/`sha256:` 指纹）。不匹配隔离为 `QUERY_SCOPE_MISMATCH`。
+- 世代隔离：本次检索严格运行于活跃指针世代 `G = active_generation`。记录显式 `generation != G` 一律隔离为 `CROSS_GENERATION_EVIDENCE`，不进入任何聚合；`generation` 缺省的内联记录按请求上下文绑定到 `G`，台账摄入时用当时活跃指针补盖世代。世代切换若因乐观锁陈旧版本失败（`STALE_VERSION_CONFLICT`），活跃指针仍为旧世代，失败目标世代的证据因此不可能与旧世代混用；切换成功后口径自动只采用新世代证据。
+- 会话去重：去重键为 `(session_id, query_fingerprint, sku_key)`，同键多行（同一会话重复执行同一查询、重复上报同一机型曝光）只保留最早序列的一个证据单元，抑制数计入回执；`session_id` 为空的记录因无法证明同会话身份，每条独立计为一个单元（保守不合并）。
+- 单机型校准（`u` 的去重单元数 `n_u`，位置序列 `p_1..p_n`，中位数 `m_u = median(p)`）：
+  - `π(m) = max(floor, min(1, m^(-gamma)))`，`w_raw = 1 / π(m)`（默认 `gamma=0.7, floor=0.15`，与 3.3 的截断 IPS 同口径）；
+  - 可靠性系数 `alpha_u = n_u / (n_u + kappa)`（默认 `kappa = reliability_prior_strength = 2.0`；`n=1` 时 `alpha=1/3`，强收缩）；
+  - 收缩权重 `w_shrunk(u) = 1 + alpha_u * (w_raw(u) - 1)`，恒有 `1 <= w_shrunk <= w_raw <= 1/floor`；
+  - 闸门通过时 `w_applied = w_shrunk`，否则 `w_applied = 1`。无证据的候选键权重取中性 `1.0`。
+- 样本充分性闸门：`N = 全部去重单元数`、`C = 有证据的机型数`；仅当 `N >= min_total_units`（默认 4）且 `C >= min_covered_skus`（默认 2）且策略 `enable_correction=true` 时 `correction_enabled=true`、`decision_code=EVIDENCE_SUFFICIENT`；否则纠偏关闭、排序回退纯 RRF：样本不足为 `INSUFFICIENT_EVIDENCE`（回执 `decision_basis` 给出实际值/阈值与缺失项），策略关闭为 `EVIDENCE_CORRECTION_DISABLED`，完全无证据为 `NO_EXPOSURE_EVIDENCE`。阈值与收缩强度可在 `configs/sku_shard_policy.json` 的 `ranking.evidence_weighting` 配置，并可经请求 `evidence_policy` 逐请求覆盖。
+- 融合排序：`utility(u) = score_rrf(u) * w_applied(u)`，排序键 `(-utility, -rrf_score, sku_key)`（与既有 IPS 路径的次序约定一致）。请求仅含旧版 `exposure_positions` 映射时，沿用 3.3 的直接截断 IPS（回执模式 `LEGACY_POSITION_MAP`，不做去重/收缩/闸门）；富证据路径与旧映射同时存在时富证据口径优先，旧映射不重复加权。
+
+**排序回执（`RankingReceipt`）可核验性：**
+
+- 回执包含 `receipt_id`、`receipt_version`（`ranking-receipt-v1`）、`scheme`、`namespace`、`query_text`、`query_fingerprint`、`active_generation`、`active_shard_id`、`evidence_mode`（`HISTORICAL_EXPOSURE_LEDGER` / `LEGACY_POSITION_MAP` / `NONE`）、`correction_enabled`、`decision_code`、`decision_message`、`decision_basis`（原始/匹配/隔离/去重/有效单元/覆盖机型/阈值/隔离原因计数）、`calibration`（公式与全部超参及两项否定裁定）、`session_dedup`、`generation_scope`（含逐条隔离记录）、`evidence_rows`（每机型 `session_units/distinct_sessions/positions/position_median/reliability_alpha/raw_ips_weight/shrunk_weight/applied_weight/generation`）、`ranking_rows`（每名次 `rank/sku_key/rrf_score/channel ranks/applied_evidence_weight/final_utility`）。
+- 完整性摘要：`receipt_sha256 = sha256(canonical_json(receipt_core))`，核心为回执全字段排除 `receipt_sha256`、`receipt_id`、`generated_at`；`receipt_id = "rr-" + receipt_sha256[:16]`。
+- 核验入口：`cloud_sku_index.spec_facet_querier.verify_ranking_receipt(receipt_dict)`、`SpecFacetQuerierService.verify_receipt` 或 `POST /api/v1/query/receipt/verify`（请求体 `{"receipt": {...}}` 或裸回执/完整响应信封）。核验重算摘要与 id、名次连续性、`final_utility ≈ rrf_score * applied_evidence_weight`、最终排序键序、按公式重算每个证据行权重与 `alpha`、闸门一致性以及证据行世代隔离；返回 `{"valid": bool, "checks": {...}, "errors": [...]}`，篡改任一数值即 `RECEIPT_DIGEST_MISMATCH`。
+
 ## 4. SQLite WAL 跨模块状态传播
 
 数据库强制开启 `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;`：
@@ -76,4 +104,13 @@
 | `EMPTY_ACTIVE_RESULT` | M6 | 无满足筛选条件的活跃机型 |
 | `ALL_MATCHES_TOMBSTONED` | M6 | 匹配机型已全部在当前世代被撤单墓碑屏蔽 |
 | `EMPTY_POSITIVE_SET` | M6 | 评测查询无正样本，规避 `0/0` 除零并安全返回 `0.0` |
+| `EVIDENCE_SUFFICIENT` | M6 | 去重会话单元与覆盖机型达到闸门，回执声明纠偏已启用及依据 |
+| `INSUFFICIENT_EVIDENCE` | M6 | 历史样本低于 `min_total_units/min_covered_skus`，回执声明纠偏未启用并回退纯 RRF |
+| `NO_EXPOSURE_EVIDENCE` | M6 | 本次查询未采用任何历史曝光证据，回执为 `NONE` 模式 |
+| `EVIDENCE_CORRECTION_DISABLED` | M6 | 样本充足但策略 `enable_correction=false`，回执记录策略关闭依据 |
+| `LEGACY_POSITION_IPS_APPLIED` | M6 | 仅提供旧版 `exposure_positions` 映射，按直接截断 IPS 排序并出回执 |
+| `CROSS_GENERATION_EVIDENCE` | M6 | 证据记录世代与活跃指针不一致，隔离不入权（世代切换失败防护） |
+| `QUERY_SCOPE_MISMATCH` | M6 | 证据记录的查询域与本次查询指纹不匹配，隔离不入权 |
+| `INVALID_POSITION` / `MISSING_SKU_KEY` / `INVALID_GENERATION` | M6 | 证据记录字段非法，拒绝并计入回执隔离台账 |
+| `EVIDENCE_INGESTED` / `EVIDENCE_ALL_REJECTED` / `EVIDENCE_EMPTY_BATCH` | M6 | 曝光证据台账摄入结果状态码 |
 | `ZOMBIE_SKUS_EXPOSED` | M7 | 观测返回集与当前世代墓碑存在交集，触发对账告警 |

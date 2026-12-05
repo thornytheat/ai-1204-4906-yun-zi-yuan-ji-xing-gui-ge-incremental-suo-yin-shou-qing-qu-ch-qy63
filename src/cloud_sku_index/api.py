@@ -25,7 +25,9 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/v1/tombstones/apply", "summary": "Arbitrate priority rules and write tombstones"},
     {"method": "POST", "path": "/api/v1/tombstones/gc", "summary": "Reclaim expired generation tombstones"},
     {"method": "POST", "path": "/api/v1/rollback/evaluate", "summary": "Evaluate release health and rollback pointer"},
-    {"method": "POST", "path": "/api/v1/query/facets", "summary": "Execute active-pointer RRF facet search"},
+    {"method": "POST", "path": "/api/v1/query/facets", "summary": "Execute active-pointer RRF facet search with evidence receipt"},
+    {"method": "POST", "path": "/api/v1/query/exposure-evidence", "summary": "Ingest historical exposure records into the generation-bound evidence ledger"},
+    {"method": "POST", "path": "/api/v1/query/receipt/verify", "summary": "Verify a ranking receipt digest, weights, gate, and ordering"},
     {"method": "GET", "path": "/api/v1/ledger/reconcile", "summary": "Run cross-module conservation audit"},
 )
 
@@ -130,6 +132,17 @@ def dispatch(
         if verb == "POST" and route == "/api/v1/query/facets":
             resp = active_runtime.querier.search_payload(body)
             return HTTPStatus.OK, resp.to_dict()
+
+        if verb == "POST" and route == "/api/v1/query/exposure-evidence":
+            ns = str(body.get("namespace") or default_ns)
+            report = active_runtime.querier.ingest_exposure_evidence({**body, "namespace": ns})
+            return HTTPStatus.OK, report
+
+        if verb == "POST" and route == "/api/v1/query/receipt/verify":
+            raw_receipt = body.get("receipt")
+            receipt = raw_receipt if isinstance(raw_receipt, dict) else body
+            verification = active_runtime.querier.verify_receipt(receipt)
+            return HTTPStatus.OK, verification
 
         if verb == "GET" and route == "/api/v1/ledger/reconcile":
             ns = (query_params.get("namespace") or [body.get("namespace") or default_ns])[0]

@@ -37,6 +37,9 @@ from cloud_sku_index.spec_facet_querier import (
     FacetSearchRequest,
     SpecFacetQuerierService,
 )
+from cloud_sku_index.spec_facet_querier.exposure_evidence import (
+    SqliteExposureEvidenceRegistry,
+)
 from cloud_sku_index.zone_rollback_guard import ZoneRollbackGuardService
 
 
@@ -88,7 +91,13 @@ class CloudSkuRuntime:
         self.rollback_guard = ZoneRollbackGuardService(
             self.store, self.pointer_vault, self.tombstone_gc, self.policy
         )
-        self.querier = SpecFacetQuerierService(self.pointer_vault, self.tombstone_gc, self.policy)
+        self.evidence_registry = SqliteExposureEvidenceRegistry(self.store)
+        self.querier = SpecFacetQuerierService(
+            self.pointer_vault,
+            self.tombstone_gc,
+            self.policy,
+            evidence_registry=self.evidence_registry,
+        )
         self.ledger = ComputeIndexLedgerService(self.store, self.pointer_vault, self.tombstone_gc)
 
     def publish_batch_payload(
@@ -387,6 +396,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_q.add_argument("--top-k", type=int, default=5)
     p_q.add_argument("--vcpu", type=float, default=None)
     p_q.add_argument("--memory-gib", type=float, default=None)
+    p_q.add_argument(
+        "--session",
+        default=None,
+        help="Session id used for same-session exposure dedup of historical evidence",
+    )
+    p_q.add_argument(
+        "--evidence-file",
+        default=None,
+        help="JSON file with historical exposure records (a list or {exposure_evidence: [...]}); "
+        "the response includes a verifiable ranking receipt",
+    )
     return parser
 
 
@@ -438,6 +458,26 @@ def main(argv: list[str] | None = None) -> int:
                     target_specs["vcpu"] = args.vcpu
                 if args.memory_gib is not None:
                     target_specs["memory_gib"] = args.memory_gib
+                evidence_records: list[dict[str, Any]] = []
+                if args.evidence_file:
+                    evidence_payload = json.loads(Path(args.evidence_file).read_text(encoding="utf-8"))
+                    if isinstance(evidence_payload, list):
+                        evidence_records = [item for item in evidence_payload if isinstance(item, dict)]
+                    elif isinstance(evidence_payload, dict):
+                        for evidence_key in (
+                            "exposure_evidence",
+                            "exposure_events",
+                            "exposure_records",
+                            "evidence",
+                            "records",
+                            "exposures",
+                        ):
+                            candidate = evidence_payload.get(evidence_key)
+                            if isinstance(candidate, list):
+                                evidence_records = [item for item in candidate if isinstance(item, dict)]
+                                break
+                        else:
+                            evidence_records = [evidence_payload]
                 resp = runtime.querier.search(
                     FacetSearchRequest(
                         namespace=args.namespace,
@@ -446,6 +486,8 @@ def main(argv: list[str] | None = None) -> int:
                         family_filter=args.family,
                         target_specs=target_specs,
                         top_k=args.top_k,
+                        session_id=args.session,
+                        exposure_evidence=tuple(evidence_records),
                     )
                 )
                 result = resp.to_dict()

@@ -1,0 +1,18 @@
+{
+  "description": "Hot-word historical exposure evidence for query 'gpu h100'. The cn-east-1a 8xlarge tail SKU was logged at deep slots across four sessions; the cn-east-1b 8xlarge top-slot SKU accumulated position advantage. Two repeated rows for session s0 simulate re-executing the query in the same session and are collapsed by session dedup. The final record is bound to generation 2 (a failed switch target) and is quarantined by the active-generation gate.",
+  "namespace": "prod-compute-cn",
+  "query_text": "gpu h100",
+  "exposure_evidence": [
+    {"session_id": "hot-s0", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 12, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:00:00Z"},
+    {"session_id": "hot-s1", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 11, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:05:00Z"},
+    {"session_id": "hot-s2", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 10, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:10:00Z"},
+    {"session_id": "hot-s3", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 13, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:15:00Z"},
+    {"session_id": "top-s0", "sku_key": "cn-east-1b::ecs.gn8v.8xlarge", "position": 1, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:00:00Z"},
+    {"session_id": "top-s1", "sku_key": "cn-east-1b::ecs.gn8v.8xlarge", "position": 1, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:05:00Z"},
+    {"session_id": "top-s2", "sku_key": "cn-east-1b::ecs.gn8v.8xlarge", "position": 2, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:10:00Z"},
+    {"session_id": "top-s3", "sku_key": "cn-east-1b::ecs.gn8v.8xlarge", "position": 1, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:15:00Z"},
+    {"session_id": "hot-s0", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 12, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:20:00Z", "event_id": "repeat-query-hot-s0-a"},
+    {"session_id": "top-s0", "sku_key": "cn-east-1b::ecs.gn8v.8xlarge", "position": 1, "generation": 1, "query_text": "gpu h100", "observed_at": "2026-12-01T08:20:00Z", "event_id": "repeat-query-top-s0-b"},
+    {"session_id": "gen2-canary", "sku_key": "cn-east-1a::ecs.gn8v.8xlarge", "position": 1, "generation": 2, "query_text": "gpu h100", "observed_at": "2026-12-01T09:00:00Z"}
+  ]
+}
